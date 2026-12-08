@@ -121,7 +121,6 @@
 
         .washer-details { fill: #ffffff; }
         .dryer-stroke { stroke: #ffffff; }
-        .dryer-fill { fill: #ffffff; }
 
         .status-busy .inner-drum {
             transform-origin: 100px 115px;
@@ -133,14 +132,23 @@
             animation: none;
         }
 
-        .status-busy .heat-waves {
-            transform-origin: 100px 120px;
-            animation: heat-pulse 1.4s ease-in-out infinite;
+        /* Trim-path animation for dryer heat waves (bottom to top) */
+        .heat-wave-path {
+            stroke-dasharray: 65;
+            stroke-dashoffset: 0;
         }
 
-        .status-free .heat-waves {
-            transform-origin: 100px 120px;
+        .status-busy .heat-wave-path {
+            animation: trim-heat 1.8s ease-in-out infinite;
+        }
+
+        .status-busy .heat-wave-1 { animation-delay: 0s; }
+        .status-busy .heat-wave-2 { animation-delay: 0.15s; }
+        .status-busy .heat-wave-3 { animation-delay: 0.3s; }
+
+        .status-free .heat-wave-path {
             animation: none;
+            stroke-dashoffset: 0;
         }
 
         @keyframes spin {
@@ -148,14 +156,18 @@
             100% { transform: rotate(360deg); }
         }
 
-        @keyframes heat-pulse {
-            0%, 100% {
-                transform: translateY(0px) scale(1);
-                opacity: 0.95;
+        @keyframes trim-heat {
+            0% {
+                stroke-dashoffset: 65; /* hidden */
             }
-            50% {
-                transform: translateY(-3px) scale(1.04);
-                opacity: 0.65;
+            45% {
+                stroke-dashoffset: 0;  /* drawn in from bottom to top */
+            }
+            55% {
+                stroke-dashoffset: 0;  /* brief hold */
+            }
+            100% {
+                stroke-dashoffset: -65; /* erased from bottom to top */
             }
         }
 
@@ -258,10 +270,11 @@
                     <circle cx="100" cy="118" r="47" fill="none" class="dryer-stroke" stroke-width="6" />
                     <circle cx="100" cy="118" r="37" fill="none" class="dryer-stroke" stroke-width="5" />
                     <rect x="133" y="106" width="22" height="24" rx="3" class="washer-body dryer-stroke" stroke-width="5" />
-                    <g class="heat-waves" fill="none" class-name="dryer-stroke">
-                        <path class="dryer-stroke" d="M 80 96 C 73 104, 87 112, 80 120 C 73 128, 87 136, 80 142" stroke-width="5" stroke-linecap="round" />
-                        <path class="dryer-stroke" d="M 100 94 C 93 103, 107 112, 100 120 C 93 128, 107 137, 100 144" stroke-width="5" stroke-linecap="round" />
-                        <path class="dryer-stroke" d="M 120 96 C 113 104, 127 112, 120 120 C 113 128, 127 136, 120 142" stroke-width="5" stroke-linecap="round" />
+                    <g class="heat-waves" fill="none">
+                        <!-- Paths drawn from bottom (y=142/144) to top (y=96/94) so dashoffset trims bottom-to-top -->
+                        <path class="dryer-stroke heat-wave-path heat-wave-1" d="M 80 142 C 87 136, 73 128, 80 120 C 87 112, 73 104, 80 96" stroke-width="5" stroke-linecap="round" />
+                        <path class="dryer-stroke heat-wave-path heat-wave-2" d="M 100 144 C 107 137, 93 128, 100 120 C 107 112, 93 103, 100 94" stroke-width="5" stroke-linecap="round" />
+                        <path class="dryer-stroke heat-wave-path heat-wave-3" d="M 120 142 C 127 136, 113 128, 120 120 C 127 112, 113 104, 120 96" stroke-width="5" stroke-linecap="round" />
                     </g>
                 </svg>
             </button>
