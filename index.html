@@ -11,6 +11,8 @@
             --text-color: #333333;
             --info-color: #7f8c8d;
             --divider-color: rgba(0, 0, 0, 0.08);
+            --timer-bg: rgba(231, 76, 60, 0.14);
+            --timer-color: #e74c3c;
         }
 
         [data-theme="dark"] {
@@ -19,6 +21,8 @@
             --text-color: #f4f4f9;
             --info-color: #a0a0a0;
             --divider-color: rgba(255, 255, 255, 0.1);
+            --timer-bg: rgba(231, 76, 60, 0.22);
+            --timer-color: #ff6b5b;
         }
 
         html, body {
@@ -98,10 +102,34 @@
             flex-shrink: 0;
         }
 
+        .machine-header {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            margin: 0 0 clamp(0.25rem, 0.8dvh, 0.5rem) 0;
+        }
+
         h2 {
             font-size: clamp(0.95rem, 2.2dvh, 1.15rem);
             font-weight: 600;
-            margin: 0 0 clamp(0.25rem, 0.8dvh, 0.5rem) 0;
+            margin: 0;
+        }
+
+        .timer-badge {
+            display: none;
+            font-size: clamp(0.76rem, 1.7dvh, 0.88rem);
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            color: var(--timer-color);
+            background: var(--timer-bg);
+            padding: 0.12rem 0.45rem;
+            border-radius: 999px;
+            line-height: 1.2;
+        }
+
+        .status-busy .timer-badge {
+            display: inline-block;
         }
 
         .washer-btn {
@@ -215,32 +243,150 @@
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
 
-        function bindMachine(dbPath, blockId, labelId) {
+        function requestNotificationPermissionIfNeeded() {
+            if ("Notification" in window && Notification.permission === "default") {
+                Notification.requestPermission().catch(() => {});
+            }
+        }
+
+        function sendMachineNotification(title, body, tag) {
+            if (!("Notification" in window) || Notification.permission !== "granted") {
+                return;
+            }
+            try {
+                new Notification(title, {
+                    body,
+                    tag
+                });
+            } catch (_) {
+                // Ignore notification errors in restricted browser contexts
+            }
+        }
+
+        function formatDuration(totalSeconds) {
+            const clamped = Math.max(0, Math.floor(totalSeconds));
+            const hours = Math.floor(clamped / 3600);
+            const minutes = Math.floor((clamped % 3600) / 60);
+            const seconds = clamped % 60;
+
+            const mm = String(minutes).padStart(2, "0");
+            const ss = String(seconds).padStart(2, "0");
+            return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+        }
+
+        function bindMachine({ dbPath, blockId, labelId, timerId, name, durationMs, storageKey }) {
             const machineRef = ref(db, dbPath);
             const blockEl = document.getElementById(blockId);
             const labelEl = document.getElementById(labelId);
+            const timerEl = document.getElementById(timerId);
+
+            let currentBusy = false;
+            let notifiedForCurrentRun = false;
+
+            function getEndTime() {
+                const raw = localStorage.getItem(storageKey);
+                const parsed = raw ? Number(raw) : 0;
+                return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+            }
+
+            function setEndTime(timestampMs) {
+                if (timestampMs > 0) {
+                    localStorage.setItem(storageKey, String(timestampMs));
+                } else {
+                    localStorage.removeItem(storageKey);
+                }
+            }
+
+            function updateTimerDisplay() {
+                if (!currentBusy) {
+                    timerEl.textContent = "";
+                    return;
+                }
+
+                const endTime = getEndTime();
+                if (!endTime) {
+                    timerEl.textContent = formatDuration(Math.floor(durationMs / 1000));
+                    return;
+                }
+
+                const remainingMs = endTime - Date.now();
+                const remainingSec = Math.ceil(remainingMs / 1000);
+                timerEl.textContent = formatDuration(remainingSec);
+
+                if (remainingMs <= 0 && !notifiedForCurrentRun) {
+                    notifiedForCurrentRun = true;
+                    sendMachineNotification(
+                        `${name} fertig`,
+                        `Der Timer für „${name}“ ist abgelaufen.`,
+                        storageKey
+                    );
+                }
+            }
 
             onValue(machineRef, (snapshot) => {
                 const isBusy = Boolean(snapshot.val());
+                const wasBusy = currentBusy;
+                currentBusy = isBusy;
+
                 if (isBusy) {
                     blockEl.className = "machine-block status-busy";
                     labelEl.className = "status-text status-busy-text";
                     labelEl.innerText = "BESETZT";
+
+                    // Start a fresh timer if transitioning from free to busy or if none exists yet
+                    if (!wasBusy && !getEndTime()) {
+                        setEndTime(Date.now() + durationMs);
+                        notifiedForCurrentRun = false;
+                    }
                 } else {
                     blockEl.className = "machine-block status-free";
                     labelEl.className = "status-text status-free-text";
                     labelEl.innerText = "FREI";
+                    setEndTime(0);
+                    notifiedForCurrentRun = false;
                 }
+
+                updateTimerDisplay();
             });
+
+            setInterval(updateTimerDisplay, 1000);
 
             return function toggle() {
                 const isCurrentlyBusy = blockEl.classList.contains("status-busy");
-                set(machineRef, !isCurrentlyBusy);
+                const nextBusy = !isCurrentlyBusy;
+
+                if (nextBusy) {
+                    requestNotificationPermissionIfNeeded();
+                    setEndTime(Date.now() + durationMs);
+                    notifiedForCurrentRun = false;
+                } else {
+                    setEndTime(0);
+                    notifiedForCurrentRun = false;
+                }
+
+                set(machineRef, nextBusy);
             };
         }
 
-        window.toggleWasher = bindMachine("waschmaschine/besetzt", "washerBlock", "washerLabel");
-        window.toggleDryer = bindMachine("tumbler/besetzt", "dryerBlock", "dryerLabel");
+        window.toggleWasher = bindMachine({
+            dbPath: "waschmaschine/besetzt",
+            blockId: "washerBlock",
+            labelId: "washerLabel",
+            timerId: "washerTimer",
+            name: "Waschmaschine",
+            durationMs: (1 * 60 + 10) * 60 * 1000, // 1h 10m
+            storageKey: "timerEnd_waschmaschine"
+        });
+
+        window.toggleDryer = bindMachine({
+            dbPath: "tumbler/besetzt",
+            blockId: "dryerBlock",
+            labelId: "dryerLabel",
+            timerId: "dryerTimer",
+            name: "Tumbler",
+            durationMs: (1 * 60 + 40) * 60 * 1000, // 1h 40m
+            storageKey: "timerEnd_tumbler"
+        });
     </script>
 </head>
 <body>
@@ -249,7 +395,10 @@
 
     <div class="container">
         <div id="washerBlock" class="machine-block status-free">
-            <h2>Waschmaschine</h2>
+            <div class="machine-header">
+                <h2>Waschmaschine</h2>
+                <span id="washerTimer" class="timer-badge"></span>
+            </div>
             <button class="washer-btn" onclick="toggleWasher()" title="Waschmaschine umschalten">
                 <svg class="washer-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
                     <rect class="washer-body" x="30" y="15" width="140" height="170" rx="16" />
@@ -270,7 +419,10 @@
         <div class="divider"></div>
 
         <div id="dryerBlock" class="machine-block status-free">
-            <h2>Tumbler</h2>
+            <div class="machine-header">
+                <h2>Tumbler</h2>
+                <span id="dryerTimer" class="timer-badge"></span>
+            </div>
             <button class="washer-btn" onclick="toggleDryer()" title="Tumbler umschalten">
                 <svg class="washer-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
                     <rect class="washer-body" x="28" y="14" width="144" height="172" rx="18" />
