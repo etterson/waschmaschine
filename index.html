@@ -28,10 +28,10 @@
             display: flex;
             flex-direction: column;
             align-items: center;
-            justify-content: center;
+            justify-content: flex-start;
             min-height: 100vh;
             margin: 0;
-            padding: 3.5rem 1rem 1.5rem;
+            padding: 4rem 0.75rem 2rem;
             box-sizing: border-box;
             transition: background-color 0.3s ease, color 0.3s ease;
         }
@@ -63,14 +63,15 @@
         .container {
             text-align: center;
             background: var(--card-bg);
-            padding: 1.25rem 1.5rem;
+            padding: 1.5rem 1.25rem;
             border-radius: 16px;
             box-shadow: 0 4px 15px rgba(0,0,0,0.1);
             width: 100%;
-            max-width: 340px;
+            max-width: 390px;
             display: flex;
             flex-direction: column;
-            gap: 1.1rem;
+            gap: 1.5rem;
+            box-sizing: border-box;
             transition: background-color 0.3s ease;
         }
 
@@ -87,9 +88,9 @@
         }
 
         h2 {
-            font-size: 1.05rem;
+            font-size: 1.15rem;
             font-weight: 600;
-            margin: 0 0 0.55rem 0;
+            margin: 0 0 0.75rem 0;
         }
 
         .washer-btn {
@@ -98,16 +99,19 @@
             cursor: pointer;
             padding: 0;
             outline: none;
+            max-width: 100%;
             transition: transform 0.1s ease;
         }
 
         .washer-btn:active {
-            transform: scale(0.95);
+            transform: scale(0.96);
         }
 
         .washer-svg {
-            width: 112px;
-            height: 112px;
+            width: 336px;
+            max-width: 100%;
+            height: auto;
+            aspect-ratio: 1 / 1;
             display: block;
             transition: filter 0.3s ease;
         }
@@ -116,6 +120,8 @@
         .status-busy .washer-body { fill: #e74c3c; }
 
         .washer-details { fill: #ffffff; }
+        .dryer-stroke { stroke: #ffffff; }
+        .dryer-fill { fill: #ffffff; }
 
         .status-busy .inner-drum {
             transform-origin: 100px 115px;
@@ -127,15 +133,36 @@
             animation: none;
         }
 
+        .status-busy .heat-waves {
+            transform-origin: 100px 120px;
+            animation: heat-pulse 1.4s ease-in-out infinite;
+        }
+
+        .status-free .heat-waves {
+            transform-origin: 100px 120px;
+            animation: none;
+        }
+
         @keyframes spin {
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
 
+        @keyframes heat-pulse {
+            0%, 100% {
+                transform: translateY(0px) scale(1);
+                opacity: 0.95;
+            }
+            50% {
+                transform: translateY(-3px) scale(1.04);
+                opacity: 0.65;
+            }
+        }
+
         .status-text {
-            font-size: 1rem;
+            font-size: 1.15rem;
             font-weight: bold;
-            margin-top: 0.45rem;
+            margin-top: 0.65rem;
             letter-spacing: 0.8px;
         }
 
@@ -143,8 +170,8 @@
         .status-busy-text { color: #e74c3c; }
 
         .info {
-            margin-top: 0.2rem;
-            font-size: 0.78rem;
+            margin-top: 0.25rem;
+            font-size: 0.82rem;
             color: var(--info-color);
         }
     </style>
@@ -224,15 +251,17 @@
             <h2>Tumbler</h2>
             <button class="washer-btn" onclick="toggleDryer()" title="Tumbler umschalten">
                 <svg class="washer-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
-                    <rect class="washer-body" x="30" y="15" width="140" height="170" rx="16" />
-                    <rect class="washer-details" x="42" y="27" width="35" height="12" rx="4" opacity="0.9"/>
-                    <circle class="washer-details" cx="132" cy="33" r="5" opacity="0.9"/>
-                    <circle class="washer-details" cx="150" cy="33" r="5" opacity="0.9"/>
-                    <circle class="washer-details" cx="114" cy="33" r="5" opacity="0.9"/>
-                    <circle cx="100" cy="115" r="45" fill="none" stroke="#ffffff" stroke-width="8" opacity="0.9"/>
-                    <g class="inner-drum">
-                        <circle cx="100" cy="115" r="32" fill="none" stroke="#ffffff" stroke-width="3" stroke-dasharray="6 4" opacity="0.7"/>
-                        <path class="washer-details" d="M 80 120 Q 90 100 100 120 T 120 120 Q 110 135 100 135 Q 90 135 80 120 Z" opacity="0.8"/>
+                    <rect class="washer-body" x="28" y="14" width="144" height="172" rx="18" />
+                    <line class="dryer-stroke" x1="28" y1="50" x2="172" y2="50" stroke-width="6" stroke-linecap="round" />
+                    <circle cx="124" cy="32" r="7" fill="none" class="dryer-stroke" stroke-width="5" />
+                    <circle cx="148" cy="32" r="7" fill="none" class="dryer-stroke" stroke-width="5" />
+                    <circle cx="100" cy="118" r="47" fill="none" class="dryer-stroke" stroke-width="6" />
+                    <circle cx="100" cy="118" r="37" fill="none" class="dryer-stroke" stroke-width="5" />
+                    <rect x="133" y="106" width="22" height="24" rx="3" class="washer-body dryer-stroke" stroke-width="5" />
+                    <g class="heat-waves" fill="none" class-name="dryer-stroke">
+                        <path class="dryer-stroke" d="M 80 96 C 73 104, 87 112, 80 120 C 73 128, 87 136, 80 142" stroke-width="5" stroke-linecap="round" />
+                        <path class="dryer-stroke" d="M 100 94 C 93 103, 107 112, 100 120 C 93 128, 107 137, 100 144" stroke-width="5" stroke-linecap="round" />
+                        <path class="dryer-stroke" d="M 120 96 C 113 104, 127 112, 120 120 C 113 128, 127 136, 120 142" stroke-width="5" stroke-linecap="round" />
                     </g>
                 </svg>
             </button>
