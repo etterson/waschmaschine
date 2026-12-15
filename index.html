@@ -497,8 +497,7 @@
         function refreshPermission() {
             const permission = window.isSecureContext && window.Notification
                 ? Notification.permission : "unsupported";
-            notifyBtn.textContent = permission === "default"
-                ? "Benachrichtigungen aktivieren" : "Benachrichtigung testen";
+            notifyBtn.hidden = permission !== "default";
             notifyStatus.textContent = {
                 unsupported: "Nur Seitenhinweise. Bitte HTTPS oder localhost und einen unterstützten Browser verwenden.",
                 denied: "Blockiert. Benachrichtigungen in den Website-Einstellungen erlauben.",
@@ -552,7 +551,7 @@
                     return;
                 }
             }
-            await sendMachineNotification("Test", "Dies ist eine Testmeldung.", "laundry-test");
+            refreshPermission();
         });
         window.addEventListener("focus", refreshPermission);
         refreshPermission();
