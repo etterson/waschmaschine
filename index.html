@@ -43,6 +43,8 @@
             padding: clamp(0.6rem, 2dvh, 1.25rem);
             box-sizing: border-box;
             transition: background-color 0.3s ease, color 0.3s ease;
+            user-select: none;
+            -webkit-user-select: none;
         }
 
         .theme-toggle {
@@ -141,17 +143,23 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            transition: transform 0.1s ease;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+            transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
         }
 
-        .washer-btn:active {
-            transform: scale(0.96);
+        /* Visual feedback during press-and-hold */
+        .washer-btn.holding {
+            transform: scale(0.91);
+            opacity: 0.85;
         }
 
+        /* 10% smaller touch area than previous min(30dvh, 52vw, 250px) */
         .washer-svg {
-            width: min(30dvh, 52vw, 250px);
-            height: min(30dvh, 52vw, 250px);
+            width: min(27dvh, 46.8vw, 225px);
+            height: min(27dvh, 46.8vw, 225px);
             display: block;
+            pointer-events: none;
             transition: filter 0.3s ease;
         }
 
@@ -195,18 +203,10 @@
         }
 
         @keyframes trim-heat {
-            0% {
-                stroke-dashoffset: 65;
-            }
-            45% {
-                stroke-dashoffset: 0;
-            }
-            55% {
-                stroke-dashoffset: 0;
-            }
-            100% {
-                stroke-dashoffset: -65;
-            }
+            0% { stroke-dashoffset: 65; }
+            45% { stroke-dashoffset: 0; }
+            55% { stroke-dashoffset: 0; }
+            100% { stroke-dashoffset: -65; }
         }
 
         .status-text {
@@ -254,10 +254,7 @@
                 return;
             }
             try {
-                new Notification(title, {
-                    body,
-                    tag
-                });
+                new Notification(title, { body, tag });
             } catch (_) {
                 // Ignore notification errors in restricted browser contexts
             }
@@ -274,9 +271,61 @@
             return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
         }
 
-        function bindMachine({ dbPath, blockId, labelId, timerId, name, durationMs, storageKey }) {
+        function attachHoldHandler(buttonEl, onConfirm) {
+            const HOLD_MS = 420;
+            let holdTimer = null;
+            let triggered = false;
+
+            const startHold = (e) => {
+                if (e.type === "mousedown" && e.button !== 0) return;
+                triggered = false;
+                buttonEl.classList.add("holding");
+
+                holdTimer = setTimeout(() => {
+                    triggered = true;
+                    buttonEl.classList.remove("holding");
+                    if (navigator.vibrate) navigator.vibrate(25);
+                    onConfirm();
+                }, HOLD_MS);
+            };
+
+            const cancelHold = () => {
+                if (holdTimer) {
+                    clearTimeout(holdTimer);
+                    holdTimer = null;
+                }
+                buttonEl.classList.remove("holding");
+            };
+
+            buttonEl.addEventListener("pointerdown", startHold);
+            buttonEl.addEventListener("pointerup", cancelHold);
+            buttonEl.addEventListener("pointerleave", cancelHold);
+            buttonEl.addEventListener("pointercancel", cancelHold);
+            buttonEl.addEventListener("contextmenu", (e) => e.preventDefault());
+
+            // Keyboard accessibility (Enter / Space)
+            buttonEl.addEventListener("keydown", (e) => {
+                if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+                    e.preventDefault();
+                    onConfirm();
+                }
+            });
+        }
+
+        function bindMachine({
+            dbPath,
+            blockId,
+            btnId,
+            labelId,
+            timerId,
+            notifTitle,
+            notifBody,
+            durationMs,
+            storageKey
+        }) {
             const machineRef = ref(db, dbPath);
             const blockEl = document.getElementById(blockId);
+            const btnEl = document.getElementById(btnId);
             const labelEl = document.getElementById(labelId);
             const timerEl = document.getElementById(timerId);
 
@@ -315,11 +364,7 @@
 
                 if (remainingMs <= 0 && !notifiedForCurrentRun) {
                     notifiedForCurrentRun = true;
-                    sendMachineNotification(
-                        `${name} fertig`,
-                        `Der Timer für „${name}“ ist abgelaufen.`,
-                        storageKey
-                    );
+                    sendMachineNotification(notifTitle, notifBody, storageKey);
                 }
             }
 
@@ -333,7 +378,6 @@
                     labelEl.className = "status-text status-busy-text";
                     labelEl.innerText = "BESETZT";
 
-                    // Start a fresh timer if transitioning from free to busy or if none exists yet
                     if (!wasBusy && !getEndTime()) {
                         setEndTime(Date.now() + durationMs);
                         notifiedForCurrentRun = false;
@@ -351,7 +395,7 @@
 
             setInterval(updateTimerDisplay, 1000);
 
-            return function toggle() {
+            attachHoldHandler(btnEl, () => {
                 const isCurrentlyBusy = blockEl.classList.contains("status-busy");
                 const nextBusy = !isCurrentlyBusy;
 
@@ -365,25 +409,27 @@
                 }
 
                 set(machineRef, nextBusy);
-            };
+            });
         }
 
-        window.toggleWasher = bindMachine({
+        bindMachine({
             dbPath: "waschmaschine/besetzt",
             blockId: "washerBlock",
+            btnId: "washerBtn",
             labelId: "washerLabel",
             timerId: "washerTimer",
-            name: "Waschmaschine",
+            notifTitle: "🧺 Waschmaschine fertig!",
             durationMs: (1 * 60 + 10) * 60 * 1000, // 1h 10m
             storageKey: "timerEnd_waschmaschine"
         });
 
-        window.toggleDryer = bindMachine({
+        bindMachine({
             dbPath: "tumbler/besetzt",
             blockId: "dryerBlock",
+            btnId: "dryerBtn",
             labelId: "dryerLabel",
             timerId: "dryerTimer",
-            name: "Tumbler",
+            notifTitle: "🔥 Tumbler fertig!",
             durationMs: (1 * 60 + 40) * 60 * 1000, // 1h 40m
             storageKey: "timerEnd_tumbler"
         });
@@ -399,7 +445,7 @@
                 <h2>Waschmaschine</h2>
                 <span id="washerTimer" class="timer-badge"></span>
             </div>
-            <button class="washer-btn" onclick="toggleWasher()" title="Waschmaschine umschalten">
+            <button id="washerBtn" class="washer-btn" title="Waschmaschine gedrückt halten zum Umschalten">
                 <svg class="washer-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
                     <rect class="washer-body" x="30" y="15" width="140" height="170" rx="16" />
                     <rect class="washer-details" x="42" y="27" width="35" height="12" rx="4" opacity="0.9"/>
@@ -423,7 +469,7 @@
                 <h2>Tumbler</h2>
                 <span id="dryerTimer" class="timer-badge"></span>
             </div>
-            <button class="washer-btn" onclick="toggleDryer()" title="Tumbler umschalten">
+            <button id="dryerBtn" class="washer-btn" title="Tumbler gedrückt halten zum Umschalten">
                 <svg class="washer-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
                     <rect class="washer-body" x="28" y="14" width="144" height="172" rx="18" />
                     <line class="dryer-stroke" x1="28" y1="50" x2="172" y2="50" stroke-width="6" stroke-linecap="round" />
@@ -442,7 +488,7 @@
             <div id="dryerLabel" class="status-text status-free-text">Verbindung...</div>
         </div>
 
-        <div class="info">Tippe auf ein Gerät, um den Status zu wechseln</div>
+        <div class="info">Gerät kurz gedrückt halten, um den Status zu wechseln</div>
     </div>
 
     <script>
