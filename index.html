@@ -234,7 +234,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, set, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { getDatabase, ref, set, update, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyDjclb-Ovg-J1gMQ-Oj3UZ_2c08769_OCE",
@@ -279,7 +279,7 @@
                     triggered = true;
                     buttonEl.classList.remove("holding");
                     if (navigator.vibrate) navigator.vibrate(25);
-                    onConfirm();
+                    return onConfirm();
                 }, HOLD_MS);
             };
 
@@ -301,7 +301,7 @@
             buttonEl.addEventListener("keydown", (e) => {
                 if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
                     e.preventDefault();
-                    onConfirm();
+                    return onConfirm();
                 }
             });
         }
@@ -323,26 +323,45 @@
             const labelEl = document.getElementById(labelId);
             const timerEl = document.getElementById(timerId);
 
-            // Older clients store true without a start time. Never guess their remaining time.
+            const timePath = dbPath.replace(/besetzt$/, "startedAt");
             let state = null;
+            let startedAt = null;
+            let pending = false;
             let notified = false;
+            let timeReadable = true;
+            const message = document.createElement("div");
+            message.setAttribute("role", "status");
+            labelEl.after(message);
 
             function updateTimerDisplay() {
                 if (state === null) return;
                 const busy = Boolean(state);
-                const timed = Number.isFinite(state) && state > 0;
-                const remaining = timed ? state + durationMs - (Date.now() + clockOffset) : null;
+                const start = state === true ? startedAt : state;
+                const timed = busy && Number.isFinite(start) && start > 0;
+                const remaining = timed ? start + durationMs - (Date.now() + clockOffset) : null;
                 const finished = timed && remaining <= 0;
                 const label = !busy ? "FREI" : finished ? "FERTIG · BESETZT" : "BESETZT";
                 if (labelEl.textContent !== label) labelEl.textContent = label;
                 timerEl.textContent = timed ? formatDuration(Math.ceil(remaining / 1000)) : busy ? "–:–" : "";
-                if (finished && !notified) {
+                if (finished && !pending && !notified) {
                     notified = true;
                     sendMachineNotification(notifTitle, notifBody, storageKey);
                 }
             }
 
+            onValue(ref(db, timePath), snapshot => {
+                startedAt = snapshot.val();
+                notified = false;
+                updateTimerDisplay();
+            }, error => {
+                timeReadable = false;
+                startedAt = null;
+                console.warn(timePath, error);
+                updateTimerDisplay();
+            });
+
             onValue(machineRef, snapshot => {
+                message.textContent = "";
                 state = snapshot.val() ?? false;
                 const status = state ? "status-busy" : "status-free";
                 blockEl.className = "machine-block " + status;
@@ -359,12 +378,35 @@
             window.addEventListener("pageshow", updateTimerDisplay);
             document.addEventListener("visibilitychange", updateTimerDisplay);
 
-            attachHoldHandler(btnEl, () => {
-                if (state === null) return;
-                // A timestamp remains truthy for older pages reading this same path.
-                set(machineRef, state ? false : serverTimestamp()).catch(() => {
-                    document.getElementById("notice").textContent = "Status konnte nicht gespeichert werden.";
-                });
+            attachHoldHandler(btnEl, async () => {
+                if (state === null || pending) return;
+                pending = true;
+                const busy = !state;
+                message.textContent = "";
+                try {
+                    // Commit both fields together when the database permits it.
+                    if (timeReadable) {
+                        try {
+                            await update(ref(db), {
+                                [dbPath]: busy,
+                                [timePath]: busy ? serverTimestamp() : null
+                            });
+                            return;
+                        } catch (error) {
+                            console.warn("Zeit konnte nicht gespeichert werden", timePath, error);
+                        }
+                    }
+                    // Legacy rules may allow only the boolean.
+                    startedAt = null;
+                    await set(machineRef, busy);
+                    if (busy) message.textContent = "Gestartet. Gemeinsame Startzeit nicht verfügbar.";
+                } catch (error) {
+                    console.error(dbPath, error);
+                    message.textContent = "Status konnte nicht gespeichert werden (" +
+                        (error.code || error.message) + ").";
+                } finally {
+                    pending = false;
+                }
             });
         }
 
