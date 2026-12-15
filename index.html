@@ -326,6 +326,17 @@
             const timePath = dbPath.replace(/besetzt$/, "startedAt");
             let state = null;
             let startedAt = null;
+            let localStart = 0;
+            const localKey = storageKey + "_localStart";
+            const hint = document.createElement("small");
+            labelEl.after(hint);
+            function rememberStart(value) {
+                localStart = value;
+                try {
+                    if (value) sessionStorage.setItem(localKey, String(value));
+                    else sessionStorage.removeItem(localKey);
+                } catch { /* Keep counting in memory when storage is disabled. */ }
+            }
             let pending = false;
             let notified = false;
             let timeReadable = true;
@@ -336,9 +347,12 @@
             function updateTimerDisplay() {
                 if (state === null) return;
                 const busy = Boolean(state);
-                const start = state === true ? startedAt : state;
+                const shared = state === true ? startedAt : state;
+                const local = busy && !(Number.isFinite(shared) && shared > 0);
+                const start = local ? localStart : shared;
+                hint.textContent = local ? "Lokale Schätzung ab Erkennung der Belegung" : "";
                 const timed = busy && Number.isFinite(start) && start > 0;
-                const remaining = timed ? start + durationMs - (Date.now() + clockOffset) : null;
+                const remaining = timed ? start + durationMs - (Date.now() + (local ? 0 : clockOffset)) : null;
                 const finished = timed && remaining <= 0;
                 const label = !busy ? "FREI" : finished ? "FERTIG · BESETZT" : "BESETZT";
                 if (labelEl.textContent !== label) labelEl.textContent = label;
@@ -362,7 +376,18 @@
 
             onValue(machineRef, snapshot => {
                 message.textContent = "";
+                const initial = state === null;
                 state = snapshot.val() ?? false;
+                if (!state) {
+                    rememberStart(0);
+                } else if (initial || !localStart) {
+                    let saved = 0;
+                    if (initial) {
+                        try { saved = Number(sessionStorage.getItem(localKey)); } catch {}
+                    }
+                    const now = Date.now();
+                    rememberStart(saved > now - durationMs && saved <= now ? saved : now);
+                }
                 const status = state ? "status-busy" : "status-free";
                 blockEl.className = "machine-block " + status;
                 labelEl.className = "status-text " + status + "-text";
@@ -370,6 +395,7 @@
                 updateTimerDisplay();
             }, () => {
                 state = null;
+                hint.textContent = "";
                 timerEl.textContent = "";
                 labelEl.textContent = "Status nicht verfügbar";
             });
@@ -399,7 +425,7 @@
                     // Legacy rules may allow only the boolean.
                     startedAt = null;
                     await set(machineRef, busy);
-                    if (busy) message.textContent = "Gestartet. Gemeinsame Startzeit nicht verfügbar.";
+                    updateTimerDisplay();
                 } catch (error) {
                     console.error(dbPath, error);
                     message.textContent = "Status konnte nicht gespeichert werden (" +
@@ -507,7 +533,7 @@
                 unsupported: "Nur Seitenhinweise. Bitte HTTPS oder localhost und einen unterstützten Browser verwenden.",
                 denied: "Blockiert. Benachrichtigungen in den Website-Einstellungen erlauben.",
                 default: "Für Erinnerungen diese Seite geöffnet lassen.",
-                granted: "Erlaubt. Diese Seite geöffnet lassen."
+                granted: ""
             }[permission];
             return permission;
         }
