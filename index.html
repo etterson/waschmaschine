@@ -94,7 +94,7 @@
             align-items: center;
             flex: 1 1 auto;
             justify-content: center;
-            min-height: 0;
+            min-height: min-content;
         }
 
         .divider {
@@ -224,6 +224,12 @@
             color: var(--info-color);
             flex-shrink: 0;
         }
+        .container { overflow-y: auto; justify-content: safe space-evenly; }
+        #notifyBtn {
+            background: transparent; color: inherit; border: 1px solid var(--info-color);
+            border-radius: 1rem; padding: .45rem .8rem; cursor: pointer; margin-bottom: .35rem;
+        }
+        #notice { font-weight: bold; }
     </style>
 
     <script type="module">
@@ -242,23 +248,6 @@
 
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
-
-        function requestNotificationPermissionIfNeeded() {
-            if ("Notification" in window && Notification.permission === "default") {
-                Notification.requestPermission().catch(() => {});
-            }
-        }
-
-        function sendMachineNotification(title, body, tag) {
-            if (!("Notification" in window) || Notification.permission !== "granted") {
-                return;
-            }
-            try {
-                new Notification(title, { body, tag });
-            } catch (_) {
-                // Ignore notification errors in restricted browser contexts
-            }
-        }
 
         function formatDuration(totalSeconds) {
             const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -364,6 +353,7 @@
 
                 if (remainingMs <= 0 && !notifiedForCurrentRun) {
                     notifiedForCurrentRun = true;
+                    labelEl.innerText = "FERTIG · BESETZT";
                     sendMachineNotification(notifTitle, notifBody, storageKey);
                 }
             }
@@ -376,7 +366,7 @@
                 if (isBusy) {
                     blockEl.className = "machine-block status-busy";
                     labelEl.className = "status-text status-busy-text";
-                    labelEl.innerText = "BESETZT";
+                    labelEl.innerText = notifiedForCurrentRun ? "FERTIG · BESETZT" : "BESETZT";
 
                     if (!wasBusy && !getEndTime()) {
                         setEndTime(Date.now() + durationMs);
@@ -394,13 +384,14 @@
             });
 
             setInterval(updateTimerDisplay, 1000);
+            window.addEventListener("pageshow", updateTimerDisplay);
+            document.addEventListener("visibilitychange", updateTimerDisplay);
 
             attachHoldHandler(btnEl, () => {
                 const isCurrentlyBusy = blockEl.classList.contains("status-busy");
                 const nextBusy = !isCurrentlyBusy;
 
                 if (nextBusy) {
-                    requestNotificationPermissionIfNeeded();
                     setEndTime(Date.now() + durationMs);
                     notifiedForCurrentRun = false;
                 } else {
@@ -419,6 +410,7 @@
             labelId: "washerLabel",
             timerId: "washerTimer",
             notifTitle: "🧺 Waschmaschine fertig!",
+            notifBody: "Raus mit der Wäsche, bevor sie wieder müffelt.",
             durationMs: (1 * 60 + 10) * 60 * 1000, // 1h 10m
             storageKey: "timerEnd_waschmaschine"
         });
@@ -430,6 +422,7 @@
             labelId: "dryerLabel",
             timerId: "dryerTimer",
             notifTitle: "🔥 Tumbler fertig!",
+            notifBody: "Alles schön trocken & flauschig – ab in den Schrank!",
             durationMs: (1 * 60 + 40) * 60 * 1000, // 1h 40m
             storageKey: "timerEnd_tumbler"
         });
@@ -489,9 +482,81 @@
         </div>
 
         <div class="info">Gerät kurz gedrückt halten, um den Status zu wechseln</div>
+        <div class="info">
+            <button id="notifyBtn">Benachrichtigungen aktivieren</button>
+            <div id="notifyStatus" role="status"></div>
+            <div id="notice" role="alert"></div>
+        </div>
     </div>
 
     <script>
+        const notifyBtn = document.getElementById("notifyBtn");
+        const notifyStatus = document.getElementById("notifyStatus");
+        const notice = document.getElementById("notice");
+
+        function refreshPermission() {
+            const permission = window.isSecureContext && window.Notification
+                ? Notification.permission : "unsupported";
+            notifyBtn.textContent = permission === "default"
+                ? "Benachrichtigungen aktivieren" : "Benachrichtigung testen";
+            notifyStatus.textContent = {
+                unsupported: "Nur Seitenhinweise. Bitte HTTPS oder localhost und einen unterstützten Browser verwenden.",
+                denied: "Blockiert. Benachrichtigungen in den Website-Einstellungen erlauben.",
+                default: "Für Erinnerungen diese Seite geöffnet lassen.",
+                granted: "Erlaubt. Diese Seite geöffnet lassen."
+            }[permission];
+            return permission;
+        }
+
+        async function sendMachineNotification(title, body, tag) {
+            notice.textContent = title + " " + body;
+            if (refreshPermission() !== "granted") return;
+            const options = { body, tag, data: { url: location.href } };
+            const failed = () => {
+                notifyStatus.textContent = "Systemmeldung fehlgeschlagen. Browser- und Systemeinstellungen prüfen.";
+            };
+            try {
+                const notification = new Notification(title, options);
+                notification.onclick = () => { window.focus(); notification.close(); };
+                notification.onerror = failed;
+            } catch (error) {
+                try {
+                    const registration = await navigator.serviceWorker.register("./laundry-sw.js", {
+                        scope: "./laundry-notifications/"
+                    });
+                    if (!registration.active) {
+                        const worker = registration.installing || registration.waiting;
+                        await new Promise((resolve, reject) => {
+                            function check() {
+                                if (worker.state === "activated") resolve();
+                                if (worker.state === "redundant") reject(new Error("Worker unavailable"));
+                            }
+                            worker.addEventListener("statechange", check);
+                            check();
+                        });
+                    }
+                    await registration.showNotification(title, options);
+                } catch (workerError) {
+                    console.warn(error, workerError);
+                    failed();
+                }
+            }
+        }
+
+        notifyBtn.addEventListener("click", async () => {
+            if (refreshPermission() === "default") {
+                try {
+                    await Notification.requestPermission();
+                } catch (error) {
+                    notifyStatus.textContent = "Anfrage fehlgeschlagen. Website-Einstellungen prüfen.";
+                    return;
+                }
+            }
+            await sendMachineNotification("Test", "Dies ist eine Testmeldung.", "laundry-test");
+        });
+        window.addEventListener("focus", refreshPermission);
+        refreshPermission();
+
         const htmlElement = document.documentElement;
         const themeToggleBtn = document.getElementById("themeToggleBtn");
 
