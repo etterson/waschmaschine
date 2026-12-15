@@ -234,7 +234,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { getDatabase, ref, set, onValue, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyDjclb-Ovg-J1gMQ-Oj3UZ_2c08769_OCE",
@@ -248,6 +248,11 @@
 
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
+
+        let clockOffset = 0;
+        onValue(ref(db, ".info/serverTimeOffset"), snap => {
+            clockOffset = Number(snap.val()) || 0;
+        });
 
         function formatDuration(totalSeconds) {
             const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -308,7 +313,7 @@
             labelId,
             timerId,
             notifTitle,
-            notifBody,
+            notifBody = "Bitte ausräumen.",
             durationMs,
             storageKey
         }) {
@@ -318,69 +323,36 @@
             const labelEl = document.getElementById(labelId);
             const timerEl = document.getElementById(timerId);
 
-            let currentBusy = false;
-            let notifiedForCurrentRun = false;
-
-            function getEndTime() {
-                const raw = localStorage.getItem(storageKey);
-                const parsed = raw ? Number(raw) : 0;
-                return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-            }
-
-            function setEndTime(timestampMs) {
-                if (timestampMs > 0) {
-                    localStorage.setItem(storageKey, String(timestampMs));
-                } else {
-                    localStorage.removeItem(storageKey);
-                }
-            }
+            // Older clients store true without a start time. Never guess their remaining time.
+            let state = null;
+            let notified = false;
 
             function updateTimerDisplay() {
-                if (!currentBusy) {
-                    timerEl.textContent = "";
-                    return;
-                }
-
-                const endTime = getEndTime();
-                if (!endTime) {
-                    timerEl.textContent = formatDuration(Math.floor(durationMs / 1000));
-                    return;
-                }
-
-                const remainingMs = endTime - Date.now();
-                const remainingSec = Math.ceil(remainingMs / 1000);
-                timerEl.textContent = formatDuration(remainingSec);
-
-                if (remainingMs <= 0 && !notifiedForCurrentRun) {
-                    notifiedForCurrentRun = true;
-                    labelEl.innerText = "FERTIG · BESETZT";
+                if (state === null) return;
+                const busy = Boolean(state);
+                const timed = Number.isFinite(state) && state > 0;
+                const remaining = timed ? state + durationMs - (Date.now() + clockOffset) : null;
+                const finished = timed && remaining <= 0;
+                const label = !busy ? "FREI" : finished ? "FERTIG · BESETZT" : "BESETZT";
+                if (labelEl.textContent !== label) labelEl.textContent = label;
+                timerEl.textContent = timed ? formatDuration(Math.ceil(remaining / 1000)) : busy ? "–:–" : "";
+                if (finished && !notified) {
+                    notified = true;
                     sendMachineNotification(notifTitle, notifBody, storageKey);
                 }
             }
 
-            onValue(machineRef, (snapshot) => {
-                const isBusy = Boolean(snapshot.val());
-                const wasBusy = currentBusy;
-                currentBusy = isBusy;
-
-                if (isBusy) {
-                    blockEl.className = "machine-block status-busy";
-                    labelEl.className = "status-text status-busy-text";
-                    labelEl.innerText = notifiedForCurrentRun ? "FERTIG · BESETZT" : "BESETZT";
-
-                    if (!wasBusy && !getEndTime()) {
-                        setEndTime(Date.now() + durationMs);
-                        notifiedForCurrentRun = false;
-                    }
-                } else {
-                    blockEl.className = "machine-block status-free";
-                    labelEl.className = "status-text status-free-text";
-                    labelEl.innerText = "FREI";
-                    setEndTime(0);
-                    notifiedForCurrentRun = false;
-                }
-
+            onValue(machineRef, snapshot => {
+                state = snapshot.val() ?? false;
+                const status = state ? "status-busy" : "status-free";
+                blockEl.className = "machine-block " + status;
+                labelEl.className = "status-text " + status + "-text";
+                notified = false;
                 updateTimerDisplay();
+            }, () => {
+                state = null;
+                timerEl.textContent = "";
+                labelEl.textContent = "Status nicht verfügbar";
             });
 
             setInterval(updateTimerDisplay, 1000);
@@ -388,18 +360,11 @@
             document.addEventListener("visibilitychange", updateTimerDisplay);
 
             attachHoldHandler(btnEl, () => {
-                const isCurrentlyBusy = blockEl.classList.contains("status-busy");
-                const nextBusy = !isCurrentlyBusy;
-
-                if (nextBusy) {
-                    setEndTime(Date.now() + durationMs);
-                    notifiedForCurrentRun = false;
-                } else {
-                    setEndTime(0);
-                    notifiedForCurrentRun = false;
-                }
-
-                set(machineRef, nextBusy);
+                if (state === null) return;
+                // A timestamp remains truthy for older pages reading this same path.
+                set(machineRef, state ? false : serverTimestamp()).catch(() => {
+                    document.getElementById("notice").textContent = "Status konnte nicht gespeichert werden.";
+                });
             });
         }
 
