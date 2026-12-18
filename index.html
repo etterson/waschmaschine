@@ -525,64 +525,91 @@
         const notifyStatus = document.getElementById("notifyStatus");
         const notice = document.getElementById("notice");
 
+        let workerPromise;
+        function prepareWorker() {
+            if (!workerPromise) {
+                workerPromise = (async () => {
+                    const registration = await navigator.serviceWorker.register("./laundry-sw.js");
+                    if (registration.active?.state === "activated") return registration;
+                    const worker = registration.installing || registration.waiting || registration.active;
+                    if (!worker) throw new Error("Kein aktiver Service Worker");
+                    await new Promise((resolve, reject) => {
+                        const timeout = setTimeout(() => finish(new Error("Aktivierung dauert zu lange")), 15000);
+                        function finish(error) {
+                            clearTimeout(timeout);
+                            worker.removeEventListener("statechange", check);
+                            if (error) reject(error);
+                            else resolve();
+                        }
+                        function check() {
+                            if (worker.state === "activated") finish();
+                            if (worker.state === "redundant") finish(new Error("Installation fehlgeschlagen"));
+                        }
+                        worker.addEventListener("statechange", check);
+                        check();
+                    });
+                    return registration;
+                })().catch(error => {
+                    workerPromise = null;
+                    throw error;
+                });
+            }
+            return workerPromise;
+        }
+
         function refreshPermission() {
             const permission = window.isSecureContext && window.Notification
                 ? Notification.permission : "unsupported";
-            notifyBtn.hidden = permission !== "default";
+            notifyBtn.hidden = !["default", "granted"].includes(permission);
+            notifyBtn.textContent = permission === "granted"
+                ? "Benachrichtigung testen" : "Benachrichtigungen aktivieren";
             notifyStatus.textContent = {
                 unsupported: "Nur Seitenhinweise. Bitte HTTPS oder localhost und einen unterstützten Browser verwenden.",
                 denied: "Blockiert. Benachrichtigungen in den Website-Einstellungen erlauben.",
                 default: "Für Erinnerungen diese Seite geöffnet lassen.",
-                granted: ""
+                granted: "Im Hintergrund können Erinnerungen verspätet eintreffen. Seite geöffnet lassen."
             }[permission];
+            if (permission === "granted" && navigator.serviceWorker) {
+                prepareWorker().catch(error => console.warn("Service Worker", error));
+            }
             return permission;
         }
 
         async function sendMachineNotification(title, body, tag) {
-            notice.textContent = title + " " + body;
+            const test = tag === "laundry-test";
+            if (!test) notice.textContent = title + " " + body;
             if (refreshPermission() !== "granted") return;
             const options = { body, tag, data: { url: location.href } };
-            const failed = () => {
-                notifyStatus.textContent = "Systemmeldung fehlgeschlagen. Browser- und Systemeinstellungen prüfen.";
-            };
             try {
-                const notification = new Notification(title, options);
-                notification.onclick = () => { window.focus(); notification.close(); };
-                notification.onerror = failed;
-            } catch (error) {
-                try {
-                    const registration = await navigator.serviceWorker.register("./laundry-sw.js", {
-                        scope: "./laundry-notifications/"
-                    });
-                    if (!registration.active) {
-                        const worker = registration.installing || registration.waiting;
-                        await new Promise((resolve, reject) => {
-                            function check() {
-                                if (worker.state === "activated") resolve();
-                                if (worker.state === "redundant") reject(new Error("Worker unavailable"));
-                            }
-                            worker.addEventListener("statechange", check);
-                            check();
-                        });
-                    }
+                if (navigator.serviceWorker) {
+                    const registration = await prepareWorker();
                     await registration.showNotification(title, options);
-                } catch (workerError) {
-                    console.warn(error, workerError);
-                    failed();
+                } else {
+                    const notification = new Notification(title, options);
+                    notification.onclick = () => { window.focus(); notification.close(); };
+                    notification.onerror = () => {
+                        notifyStatus.textContent = "Browser konnte die Meldung nicht anzeigen.";
+                    };
                 }
+                if (test) notifyStatus.textContent = "Test an den Browser übergeben. Bitte die Benachrichtigungsleiste prüfen.";
+            } catch (error) {
+                console.warn(error);
+                notifyStatus.textContent = "Meldung fehlgeschlagen (" + error.name + "): " + error.message;
             }
         }
 
         notifyBtn.addEventListener("click", async () => {
-            if (refreshPermission() === "default") {
-                try {
-                    await Notification.requestPermission();
-                } catch (error) {
-                    notifyStatus.textContent = "Anfrage fehlgeschlagen. Website-Einstellungen prüfen.";
-                    return;
+            notifyBtn.disabled = true;
+            try {
+                if (refreshPermission() === "default") await Notification.requestPermission();
+                if (refreshPermission() === "granted") {
+                    await sendMachineNotification("Wäsche · Test", "Benachrichtigungen funktionieren.", "laundry-test");
                 }
+            } catch (error) {
+                notifyStatus.textContent = "Anfrage fehlgeschlagen: " + error.message;
+            } finally {
+                notifyBtn.disabled = false;
             }
-            refreshPermission();
         });
         window.addEventListener("focus", refreshPermission);
         refreshPermission();
