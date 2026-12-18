@@ -560,9 +560,7 @@
         function refreshPermission() {
             const permission = window.isSecureContext && window.Notification
                 ? Notification.permission : "unsupported";
-            notifyBtn.hidden = !["default", "granted"].includes(permission);
-            notifyBtn.textContent = permission === "granted"
-                ? "Benachrichtigung testen" : "Benachrichtigungen aktivieren";
+            notifyBtn.hidden = permission !== "default";
             notifyStatus.textContent = {
                 unsupported: "Nur Seitenhinweise. Bitte HTTPS oder localhost und einen unterstützten Browser verwenden.",
                 denied: "Blockiert. Benachrichtigungen in den Website-Einstellungen erlauben.",
@@ -576,8 +574,7 @@
         }
 
         async function sendMachineNotification(title, body, tag) {
-            const test = tag === "laundry-test";
-            if (!test) notice.textContent = title + " " + body;
+            notice.textContent = title + " " + body;
             if (refreshPermission() !== "granted") return;
             const options = { body, tag, data: { url: location.href } };
             try {
@@ -591,7 +588,6 @@
                         notifyStatus.textContent = "Browser konnte die Meldung nicht anzeigen.";
                     };
                 }
-                if (test) notifyStatus.textContent = "Test an den Browser übergeben. Bitte die Benachrichtigungsleiste prüfen.";
             } catch (error) {
                 console.warn(error);
                 notifyStatus.textContent = "Meldung fehlgeschlagen (" + error.name + "): " + error.message;
@@ -602,9 +598,7 @@
             notifyBtn.disabled = true;
             try {
                 if (refreshPermission() === "default") await Notification.requestPermission();
-                if (refreshPermission() === "granted") {
-                    await sendMachineNotification("Wäsche · Test", "Benachrichtigungen funktionieren.", "laundry-test");
-                }
+                refreshPermission();
             } catch (error) {
                 notifyStatus.textContent = "Anfrage fehlgeschlagen: " + error.message;
             } finally {
